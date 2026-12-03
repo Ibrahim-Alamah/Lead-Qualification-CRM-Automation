@@ -1,0 +1,50 @@
+[
+  {
+    "id": "sample-enterprise-01",
+    "title": "Enterprise Sales (Hot Lead)",
+    "category": "Enterprise Sales",
+    "channel": "Website Contact Form",
+    "expected_priority": "High",
+    "message": "Hi there, I'm Sarah Jenkins, VP of Revenue Operations at Crestview Logistics. We currently have 45 sales reps handling about 1,200 incoming inquiries a week. We're looking to deploy an automated AI qualification and routing system that connects directly with our HubSpot Enterprise CRM. We have an allocated budget of $35,000 - $50,000 and need to go live within 6 weeks. You can reach me directly at s.jenkins@crestviewlogistics.com or (415) 890-2341. Looking forward to discussing."
+  },
+  {
+    "id": "sample-smb-02",
+    "title": "SMB Inbound Inquiry (Warm Lead)",
+    "category": "SMB Sales",
+    "channel": "Website Contact Form",
+    "expected_priority": "Medium",
+    "message": "Hello, my name is David Miller from Miller Dental Clinics. We have 3 clinics and want a simple AI agent on our website to qualify patient inquiries before booking consultations. Our budget is around $3,000 - $5,000. We'd like to get started sometime next month. My email is david@millerdental.com."
+  },
+  {
+    "id": "sample-partnership-03",
+    "title": "Strategic Agency Partnership",
+    "category": "Partnership",
+    "channel": "Email",
+    "expected_priority": "Medium",
+    "message": "Hey team, this is Alex Rivera, founder of Horizon Growth Agency. We currently manage marketing for 20+ B2B SaaS clients and want to explore a strategic partnership where we white-label your AI lead qualification engine for our client accounts. Would love to hop on a call to explore mutual synergy. Reach me at alex@horizongrowth.co."
+  },
+  {
+    "id": "sample-support-04",
+    "title": "Technical Support Request",
+    "category": "Technical Support",
+    "channel": "Chatbot",
+    "expected_priority": "Low",
+    "message": "Hello support, I'm trying to log into our existing dashboard and getting an 'Error 502: Bad Gateway'. Our corporate account is under billing@fintechwave.io. Can you please resolve this ASAP? We have a client presentation in an hour."
+  },
+  {
+    "id": "sample-solicitation-05",
+    "title": "Vendor Pitch / Job Solicitation",
+    "category": "Vendor / Job Solicitation",
+    "channel": "Contact Form",
+    "expected_priority": "Low",
+    "message": "Dear Hiring Manager, My name is Rahul and I am an experienced offshore developer offering SEO backlink services and cheap virtual assistant teams starting at $5/hr. Please find my portfolio attached and let me know if you need outsourcing services."
+  },
+  {
+    "id": "sample-spam-06",
+    "title": "Irrelevant Spam",
+    "category": "Spam / Irrelevant",
+    "channel": "Contact Form",
+    "expected_priority": "Low",
+    "message": "Congratulations! Your website domain has been selected for our $5,000 promotional crypto casino token airdrop. Click here to verify your wallet: http://claim-crypto-bonus-now.xyz."
+  }
+]

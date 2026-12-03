@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: lead-qualification-crm-agent
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run streamlit_app.py --server.port $PORT --server.address 0.0.0.0
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_MODEL_APPROVED
+        value: "True"
+      - key: ALLOW_MOCK_FALLBACK
+        value: "False"
+      - key: ENABLE_OPENAI_FALLBACK
+        value: "False"
+      - key: AGENT_MAX_TURNS
+        value: "8"
+      - key: AGENT_MAX_LLM_CALLS
+        value: "8"
+      - key: AGENT_MAX_TOKENS_PER_TASK
+        value: "16000"
+      - key: AGENT_BUDGET_CAP_USD
+        value: "0.05"
+      - key: AGENT_PERMISSION_POLICY
+        value: ask_on_write
+      - key: SQLITE_DB_PATH
+        value: data/agent_state.db
+      - key: TRACES_DIR
+        value: traces
+      - key: PYTHONUTF8
+        value: "1"
+      - key: GEMINI_API_KEYS
+        sync: false
+      - key: APP_ACCESS_CODE
+        sync: false
