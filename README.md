@@ -147,7 +147,7 @@ streamlit run streamlit_app.py --server.port $PORT --server.address 0.0.0.0
 ## 7. Submission Links (LMS Deliverables)
 
 - **Public GitHub Repository:** [https://github.com/Ibrahim-Alamah/Lead-Qualification-CRM-Automation](https://github.com/Ibrahim-Alamah/Lead-Qualification-CRM-Automation)
-- **Render Free Live Demo URL:** *Pending user Render Free deployment & external browser verification (see Phase 5 status report)*
+- **Render Free Live Demo URL:** [https://lead-qualification-crm-agent.onrender.com](https://lead-qualification-crm-agent.onrender.com) *(protected by `APP_ACCESS_CODE`; see Render Free ephemeral disclosures in Section 6)*
 - **Agent Specification:** [agent_spec.md](agent_spec.md)
 - **Cost Analysis:** [cost_analysis.md](cost_analysis.md)
 - **Traces:** [traces/success_1.jsonl](traces/success_1.jsonl), [traces/near_failure_recovery.jsonl](traces/near_failure_recovery.jsonl), [traces/explicit_failure.jsonl](traces/explicit_failure.jsonl)
