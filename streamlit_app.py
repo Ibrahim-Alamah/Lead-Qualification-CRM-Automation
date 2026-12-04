@@ -8,6 +8,7 @@ Connected directly to the real backend components:
 - ProjectMCPClient <-> mcp_server/crm_mcp_server.py (real MCP stdio protocol)
 - SQLiteDatabase (Logical Domains: Agent Memory | CRM Data | Audit Logs)
 - CostTracker (Reserve -> Execute -> Settle under $0.05 USD cap) & JSONLTraceWriter
+- Bilingual Presentation Layer (app/ui/i18n.py): Arabic (default, RTL) / English (LTR)
 
 NOTE ON RENDER FREE & DEMO SECURITY:
 - Render Free uses an ephemeral filesystem; SQLite data and in-memory rate-limit/session
@@ -43,8 +44,25 @@ from app.providers.base import ProviderError
 from app.schemas import AgentRunResult, PermissionPolicy
 from app.storage.database import SQLiteDatabase
 from app.storage.memory_store import SQLiteMemoryStore
+from app.ui.i18n import (
+    DEFAULT_LANGUAGE,
+    LANGUAGE_LABELS,
+    SUPPORTED_LANGUAGES,
+    get_direction,
+    get_direction_css,
+    ltr_isolate,
+    normalize_language,
+    t,
+    translate_channel,
+    translate_error_message,
+    translate_intent,
+    translate_priority,
+    translate_status,
+    translate_termination,
+)
 
 SAMPLES_PATH = PROJECT_ROOT / "data" / "sample_leads.json"
+CANONICAL_CHANNELS = ["Website Contact Form", "Email", "Chatbot", "LinkedIn", "Contact Form"]
 
 
 def _run_async(coro):
@@ -147,6 +165,8 @@ async def _resume_agent_run_with_mcp(
 
 
 def _init_session_state() -> None:
+    if "ui_lang" not in st.session_state:
+        st.session_state["ui_lang"] = DEFAULT_LANGUAGE
     if "session_id" not in st.session_state:
         st.session_state["session_id"] = f"st_{uuid.uuid4().hex[:12]}"
     if "user_id" not in st.session_state:
@@ -161,14 +181,34 @@ def _init_session_state() -> None:
         st.session_state["inquiry_text"] = ""
     if "inquiry_channel" not in st.session_state:
         st.session_state["inquiry_channel"] = "Website Contact Form"
+    if "canonical_exec_mode" not in st.session_state:
+        st.session_state["canonical_exec_mode"] = "gemini" if settings.is_production else "mock"
+    if "canonical_sample_idx" not in st.session_state:
+        st.session_state["canonical_sample_idx"] = 0
+    if "_last_applied_sample_idx" not in st.session_state:
+        st.session_state["_last_applied_sample_idx"] = 0
 
 
-def _render_access_gate(access_guard: CapstoneAccessGuard) -> bool:
+def _render_language_switcher() -> str:
+    """Render persistent top-level Arabic/English switcher and apply full RTL/LTR CSS."""
+    lang_col, _ = st.columns([2, 6])
+    with lang_col:
+        selected = st.radio(
+            t("language_label", st.session_state.get("ui_lang", DEFAULT_LANGUAGE)),
+            options=list(SUPPORTED_LANGUAGES),
+            format_func=lambda code: LANGUAGE_LABELS.get(code, code),
+            key="ui_lang",
+            horizontal=True,
+        )
+    lang = normalize_language(selected)
+    st.markdown(get_direction_css(lang), unsafe_allow_html=True)
+    return lang
+
+
+def _render_access_gate(access_guard: CapstoneAccessGuard, lang: str) -> bool:
     """Enforce backend APP_ACCESS_CODE verification when configured or in production."""
     if not access_guard.is_access_code_configured and not settings.is_production:
-        st.sidebar.info(
-            "Local Dev Mode: APP_ACCESS_CODE is unset. Set APP_ACCESS_CODE in Render/env to enforce the demo access gate."
-        )
+        st.sidebar.info(t("local_dev_access_info", lang))
         return True
 
     # Verify existing backend session token
@@ -180,9 +220,14 @@ def _render_access_gate(access_guard: CapstoneAccessGuard) -> bool:
         )
         usage = access_guard.get_session_usage(st.session_state["session_id"])
         st.sidebar.success(
-            f"Authorized Session ({usage['requests_made']}/{usage['max_requests_per_session']} requests)"
+            t(
+                "authorized_session_badge",
+                lang,
+                requests_made=usage["requests_made"],
+                max_requests=usage["max_requests_per_session"],
+            )
         )
-        if st.sidebar.button("Lock / Sign Out"):
+        if st.sidebar.button(t("btn_lock_signout", lang)):
             access_guard.revoke_session(st.session_state["session_id"])
             st.session_state["auth_token"] = None
             st.rerun()
@@ -190,11 +235,11 @@ def _render_access_gate(access_guard: CapstoneAccessGuard) -> bool:
     except AccessDeniedError:
         pass
 
-    st.title("Lead Qualification & CRM Autonomous AI Agent")
-    st.warning("Access Restricted — Enter the Demo Access Code to unlock the Capstone Agent.")
+    st.title(t("app_title_gate", lang))
+    st.warning(t("access_restricted_warning", lang))
     with st.form("access_gate_form"):
-        code_input = st.text_input("Demo Access Code", type="password")
-        submitted = st.form_submit_button("Unlock Agent")
+        code_input = st.text_input(t("access_code_input_label", lang), type="password")
+        submitted = st.form_submit_button(t("btn_unlock_agent", lang))
         if submitted:
             try:
                 auth_session = access_guard.authenticate(
@@ -205,22 +250,21 @@ def _render_access_gate(access_guard: CapstoneAccessGuard) -> bool:
                 st.session_state["auth_token"] = auth_session.auth_token
                 st.rerun()
             except AccessDeniedError as exc:
-                st.error(str(exc))
+                st.error(translate_error_message(str(exc), lang))
 
-    st.caption(
-        "Capstone Demo Guard: APP_ACCESS_CODE is verified strictly in the backend over HTTPS and never exposed to the browser. "
-        "Not a replacement for production IAM/OAuth/RBAC."
-    )
+    st.caption(t("access_gate_caption", lang))
     return False
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="Customer Service & Lead Qualification AI Agent",
+        page_title=t("page_title", DEFAULT_LANGUAGE),
         page_icon="🤖",
         layout="wide",
     )
     _init_session_state()
+    lang = _render_language_switcher()
+
     services = get_backend_services()
     access_guard: CapstoneAccessGuard = services["access_guard"]
     memory_store: SQLiteMemoryStore = services["memory_store"]
@@ -229,65 +273,116 @@ def main() -> None:
     cost_tracker: CostTracker = services["cost_tracker"]
     db: SQLiteDatabase = services["db"]
 
-    if not _render_access_gate(access_guard):
+    if not _render_access_gate(access_guard, lang):
         return
 
     # --- Sidebar: Runtime Mode, Budget Cap & Governance Status ---
-    st.sidebar.header("Agent Governance & Controls")
-    mode_options = ["Gemini Live"] if settings.is_production else ["Local Mock (Test Only)", "Gemini Live"]
-    selected_mode = st.sidebar.radio("Execution Mode", mode_options)
-    use_mock = selected_mode == "Local Mock (Test Only)"
+    st.sidebar.header(t("sidebar_header", lang))
+    mode_keys = ["gemini"] if settings.is_production else ["mock", "gemini"]
+    if st.session_state["canonical_exec_mode"] not in mode_keys:
+        st.session_state["canonical_exec_mode"] = mode_keys[0]
+    mode_widget_key = f"exec_mode_widget_{lang}"
+
+    def _sync_exec_mode() -> None:
+        st.session_state["canonical_exec_mode"] = st.session_state[mode_widget_key]
+
+    st.sidebar.radio(
+        t("execution_mode_label", lang),
+        options=mode_keys,
+        index=mode_keys.index(st.session_state["canonical_exec_mode"]),
+        format_func=lambda m: t("mode_mock_label", lang) if m == "mock" else t("mode_gemini_label", lang),
+        key=mode_widget_key,
+        on_change=_sync_exec_mode,
+    )
+    use_mock = st.session_state["canonical_exec_mode"] == "mock"
 
     if use_mock:
-        st.sidebar.warning("Mode: MOCK (Local testing only — excluded from real avg cost/task)")
+        st.sidebar.warning(t("mode_mock_warning", lang))
     else:
-        st.sidebar.info(f"Mode: GEMINI LIVE (Model: {settings.GEMINI_MODEL or 'Not configured'})")
+        model_display = settings.GEMINI_MODEL or t("model_not_configured", lang)
+        st.sidebar.info(t("mode_gemini_info", lang, model=model_display))
         if not settings.GEMINI_MODEL_APPROVED:
-            st.sidebar.error("GEMINI_MODEL_APPROVED=False — Live execution will fail closed until approved.")
+            st.sidebar.error(t("model_unapproved_error", lang))
 
     st.sidebar.markdown(
-        f"- **Domain:** `Customer service`\n"
-        f"- **Permission Policy:** `{settings.AGENT_PERMISSION_POLICY}`\n"
-        f"- **Max Turns:** `{settings.AGENT_MAX_TURNS}`\n"
-        f"- **Budget Cap:** `${settings.AGENT_BUDGET_CAP_USD:.2f} USD/task`\n"
-        f"- **OpenAI Live Fallback:** `NOT VERIFIED` (Disabled)"
+        f"- **{t('gov_domain_label', lang)}:** `Customer service`\n"
+        f"- **{t('gov_permission_label', lang)}:** `{settings.AGENT_PERMISSION_POLICY}`\n"
+        f"- **{t('gov_max_turns_label', lang)}:** `{settings.AGENT_MAX_TURNS}`\n"
+        f"- **{t('gov_budget_cap_label', lang)}:** `${settings.AGENT_BUDGET_CAP_USD:.2f} USD` ({t('gov_budget_cap_unit', lang)})\n"
+        f"- **{t('gov_openai_fallback_label', lang)}:** {t('gov_openai_fallback_val', lang)}"
     )
 
-    st.title("Autonomous Customer Service & Lead Qualification Agent")
-    st.caption(
-        "Single Agent Loop + Real MCP Server + SQLite Memory + ask_on_write Permissions + CostTracker ($0.05 cap)"
-    )
+    st.title(t("app_title_main", lang))
+    st.caption(t("app_subtitle", lang))
 
     # --- Input Section + Sample Presets ---
     samples = load_sample_leads()
     if samples:
-        preset_titles = ["-- Select a sample lead --"] + [f"{s['title']} ({s['category']})" for s in samples]
-        chosen = st.selectbox("Quick Test Samples (`data/sample_leads.json`)", preset_titles)
-        if chosen != "-- Select a sample lead --":
-            idx = preset_titles.index(chosen) - 1
-            st.session_state["inquiry_text"] = samples[idx]["message"]
-            st.session_state["inquiry_channel"] = samples[idx].get("channel", "Website Contact Form")
+        sample_indices = list(range(len(samples) + 1))
+        if st.session_state["canonical_sample_idx"] not in sample_indices:
+            st.session_state["canonical_sample_idx"] = 0
+
+        def _format_sample(idx: int) -> str:
+            if idx == 0:
+                return t("sample_placeholder", lang)
+            s = samples[idx - 1]
+            return f"{s['title']} — {translate_intent(s['category'], lang)}"
+
+        sample_widget_key = f"sample_widget_{lang}"
+
+        def _sync_sample_idx() -> None:
+            st.session_state["canonical_sample_idx"] = st.session_state[sample_widget_key]
+
+        st.selectbox(
+            t("sample_select_label", lang),
+            options=sample_indices,
+            index=sample_indices.index(st.session_state["canonical_sample_idx"]),
+            format_func=_format_sample,
+            key=sample_widget_key,
+            on_change=_sync_sample_idx,
+        )
+        chosen_idx = st.session_state["canonical_sample_idx"]
+        if chosen_idx != st.session_state["_last_applied_sample_idx"]:
+            st.session_state["_last_applied_sample_idx"] = chosen_idx
+            if chosen_idx > 0:
+                st.session_state["inquiry_text"] = samples[chosen_idx - 1]["message"]
+                sample_ch = samples[chosen_idx - 1].get("channel", "Website Contact Form")
+                st.session_state["inquiry_channel"] = (
+                    sample_ch if sample_ch in CANONICAL_CHANNELS else "Website Contact Form"
+                )
 
     col_in, col_ch = st.columns([3, 1])
     with col_in:
         inquiry_msg = st.text_area(
-            "Inbound Customer Inquiry",
+            t("inquiry_textarea_label", lang),
             value=st.session_state["inquiry_text"],
             height=140,
-            placeholder="Paste an inbound customer email, contact form message, or chat inquiry...",
+            placeholder=t("inquiry_textarea_placeholder", lang),
         )
+        st.session_state["inquiry_text"] = inquiry_msg
     with col_ch:
-        channel = st.selectbox(
-            "Channel",
-            ["Website Contact Form", "Email", "Chatbot", "LinkedIn", "Contact Form"],
-            index=0,
+        if st.session_state["inquiry_channel"] not in CANONICAL_CHANNELS:
+            st.session_state["inquiry_channel"] = CANONICAL_CHANNELS[0]
+        channel_widget_key = f"channel_widget_{lang}"
+
+        def _sync_channel() -> None:
+            st.session_state["inquiry_channel"] = st.session_state[channel_widget_key]
+
+        st.selectbox(
+            t("channel_label", lang),
+            options=CANONICAL_CHANNELS,
+            index=CANONICAL_CHANNELS.index(st.session_state["inquiry_channel"]),
+            format_func=lambda ch: translate_channel(ch, lang),
+            key=channel_widget_key,
+            on_change=_sync_channel,
         )
-        run_clicked = st.button("Run Autonomous Agent", type="primary", use_container_width=True)
+        channel = st.session_state["inquiry_channel"]
+        run_clicked = st.button(t("btn_run_agent", lang), type="primary", use_container_width=True)
 
     # --- Execute Agent Run ---
     if run_clicked:
         if not inquiry_msg or len(inquiry_msg.strip()) < 5:
-            st.error("Please enter a customer inquiry (at least 5 characters).")
+            st.error(t("err_inquiry_too_short", lang))
         else:
             enforced_guard = (
                 access_guard if (access_guard.is_access_code_configured or settings.is_production) else None
@@ -314,7 +409,7 @@ def main() -> None:
                     access_guard=enforced_guard,
                     traces_dir=None if use_mock else settings.TRACES_DIR,
                 )
-                with st.spinner("Running Agent Loop via MCP Server..."):
+                with st.spinner(t("spinner_running_agent", lang)):
                     res = _run_async(
                         _execute_agent_run_with_mcp(
                             orchestrator=orchestrator,
@@ -337,11 +432,11 @@ def main() -> None:
                 else:
                     st.session_state["paused_context"] = None
             except (AccessDeniedError, RateLimitExceededError) as exc:
-                st.error(f"Request blocked by Capstone Demo Guard: {exc}")
+                st.error(t("err_access_blocked", lang, error=translate_error_message(str(exc), lang)))
             except ProviderError as exc:
-                st.error(f"Controlled Provider Failure (No silent fallback to Mock): {exc}")
+                st.error(t("err_provider_failed", lang, error=str(exc)))
             except Exception as exc:
-                st.error(f"Agent execution failed ({type(exc).__name__}): {exc}")
+                st.error(t("err_agent_failed", lang, exc_type=type(exc).__name__, error=str(exc)))
 
     # --- Pending Human Approval Panel (Stateful Resume without Repeating Prior Steps) ---
     paused_ctx = st.session_state.get("paused_context")
@@ -349,24 +444,37 @@ def main() -> None:
 
     if paused_ctx and last_res and last_res.status == "pending_approval" and last_res.pending_approvals:
         st.divider()
-        st.subheader("Human Approval Required (`ask_on_write`)")
-        st.info(
-            "The agent paused before executing WRITE tools. Review each action below and Approve or Deny. "
-            "Resuming continues from the paused step without repeating prior READ calls."
-        )
+        st.subheader(t("approval_subheader", lang))
+        st.info(t("approval_info", lang))
 
         decisions: Dict[str, str] = {}
+        decision_options = ["Approve", "Deny"]
         for req in last_res.pending_approvals:
-            with st.expander(f"WRITE Tool: `{req.tool_name}` (Request ID: `{req.request_id}`)", expanded=True):
+            canonical_dec_key = f"canonical_dec_{req.request_id}"
+            if canonical_dec_key not in st.session_state or st.session_state[canonical_dec_key] not in decision_options:
+                st.session_state[canonical_dec_key] = "Approve"
+            dec_widget_key = f"dec_widget_{req.request_id}_{lang}"
+
+            def _sync_decision(c_key: str = canonical_dec_key, w_key: str = dec_widget_key) -> None:
+                st.session_state[c_key] = st.session_state[w_key]
+
+            with st.expander(
+                t("approval_expander_title", lang, tool_name=req.tool_name, request_id=req.request_id),
+                expanded=True,
+            ):
                 st.json(req.arguments)
-                decisions[req.request_id] = st.radio(
-                    f"Decision for `{req.tool_name}`",
-                    ["Approve", "Deny"],
-                    key=f"dec_{req.request_id}",
+                st.radio(
+                    t("approval_decision_label", lang, tool_name=req.tool_name),
+                    options=decision_options,
+                    index=decision_options.index(st.session_state[canonical_dec_key]),
+                    format_func=lambda v: t("btn_approve", lang) if v == "Approve" else t("btn_deny", lang),
+                    key=dec_widget_key,
+                    on_change=_sync_decision,
                     horizontal=True,
                 )
+                decisions[req.request_id] = st.session_state[canonical_dec_key]
 
-        if st.button("Submit Human Decisions & Resume Agent", type="primary"):
+        if st.button(t("btn_submit_decisions", lang), type="primary"):
             # Re-verify backend authorization at the exact moment of write approval
             if access_guard.is_access_code_configured or settings.is_production:
                 try:
@@ -376,7 +484,7 @@ def main() -> None:
                         user_id=st.session_state["user_id"],
                     )
                 except AccessDeniedError as exc:
-                    st.error(f"Write approval rejected by backend: {exc}")
+                    st.error(t("err_write_approval_rejected", lang, error=translate_error_message(str(exc), lang)))
                     st.stop()
 
             gw: ToolExecutionGateway = paused_ctx["gateway"]
@@ -401,7 +509,7 @@ def main() -> None:
                     )
                     denied_tools[req.tool_name] = "Denied by human reviewer in Streamlit UI."
 
-            with st.spinner("Resuming agent from paused state via MCP Server..."):
+            with st.spinner(t("spinner_resuming_agent", lang)):
                 resumed = _run_async(
                     _resume_agent_run_with_mcp(
                         orchestrator=orch,
@@ -420,81 +528,119 @@ def main() -> None:
     # --- Results & Observability Panels ---
     if last_res:
         st.divider()
-        mode_badge = "MOCK (Local Test)" if last_res.is_mock else f"GEMINI LIVE ({last_res.model_used})"
+        mode_badge = (
+            t("badge_mock", lang)
+            if last_res.is_mock
+            else t("badge_gemini", lang, model=last_res.model_used or settings.GEMINI_MODEL)
+        )
         c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Run Status", last_res.status.upper())
-        c2.metric("Termination", last_res.termination_reason.value)
-        c3.metric("Turns / LLM Calls", f"{last_res.turns_executed} / {last_res.llm_calls_made}")
-        c4.metric("Execution Mode", mode_badge)
+        c1.metric(t("metric_run_status", lang), translate_status(last_res.status, lang))
+        c2.metric(t("metric_termination", lang), translate_termination(last_res.termination_reason.value, lang))
+        c3.metric(t("metric_turns_calls", lang), ltr_isolate(f"{last_res.turns_executed} / {last_res.llm_calls_made}"))
+        c4.metric(t("metric_exec_mode", lang), mode_badge)
 
         if last_res.error:
-            st.error(f"Error / Stop Reason: {last_res.error}")
+            st.error(t("err_stop_reason", lang, error=last_res.error))
 
         tab_res, tab_steps, tab_mem, tab_cost, tab_audit = st.tabs(
-            ["Qualification & Draft", "Agent Steps & MCP Tools", "SQLite Memory & CRM", "Cost Tracker", "Audit Logs"]
+            [
+                t("tab_qualification", lang),
+                t("tab_steps", lang),
+                t("tab_memory_crm", lang),
+                t("tab_cost", lang),
+                t("tab_audit", lang),
+            ]
         )
 
         with tab_res:
             if last_res.final_answer:
-                st.subheader("Final Agent Answer")
+                st.subheader(t("sec_final_answer", lang))
                 st.write(last_res.final_answer)
 
             bant = _extract_bant_from_result(last_res)
             if bant:
-                st.subheader("BANT Qualification & Extracted Details")
+                st.subheader(t("sec_bant_details", lang))
                 b1, b2, b3 = st.columns(3)
-                b1.metric("Lead Score", f"{bant.get('lead_score', 0)} / 100")
-                b2.metric("Priority", bant.get("priority", "N/A"))
-                b3.metric("Intent", bant.get("intent_category", "N/A"))
+                b1.metric(t("metric_lead_score", lang), ltr_isolate(f"{bant.get('lead_score', 0)} / 100"))
+                b2.metric(t("metric_priority", lang), translate_priority(bant.get("priority", ""), lang))
+                b3.metric(t("metric_intent", lang), translate_intent(bant.get("intent_category", ""), lang))
                 st.json(bant)
 
             draft = _extract_saved_draft_from_result(last_res)
             if draft:
-                st.subheader("Saved Reply Draft (Never Sent Automatically)")
-                st.text_input("Subject", value=draft.get("subject", ""), disabled=True)
-                st.text_area("Draft Body", value=draft.get("draft_body", ""), height=160, disabled=True)
+                st.subheader(t("sec_saved_draft", lang))
+                st.text_input(t("field_draft_subject", lang), value=draft.get("subject", ""), disabled=True)
+                st.text_area(t("field_draft_body", lang), value=draft.get("draft_body", ""), height=160, disabled=True)
 
         with tab_steps:
-            st.subheader(f"Agent Loop Execution Steps (`run_id`: `{last_res.run_id}`)")
+            st.subheader(t("sec_agent_steps", lang, run_id=last_res.run_id))
             for step in last_res.steps:
                 with st.expander(
-                    f"Turn {step.turn} — {step.provider} ({step.model}) | Tools: {len(step.tool_calls)}",
+                    t(
+                        "step_expander_title",
+                        lang,
+                        turn=step.turn,
+                        provider=step.provider,
+                        model=step.model,
+                        tools_count=len(step.tool_calls),
+                    ),
                     expanded=True,
                 ):
                     if step.llm_content:
-                        st.markdown(f"**Agent Thought/Content:** {step.llm_content}")
+                        st.markdown(f"{t('step_thought_label', lang)} {step.llm_content}")
+                    text_dir = get_direction(lang)
+                    text_align = "right" if text_dir == "rtl" else "left"
+                    arrow = "←" if text_dir == "rtl" else "→"
+                    tool_word = "الأداة" if lang == "ar" else "Tool"
+                    status_word = "الحالة" if lang == "ar" else "Status"
                     for tc, tr in zip(step.tool_calls, step.tool_results):
-                        st.markdown(f"- **Tool `{tc.name}`** -> Status: `{tr.status}`")
+                        status_txt = translate_status(tr.status, lang)
+                        st.markdown(
+                            f"<div dir='{text_dir}' style='text-align:{text_align}; margin:0.35rem 0;'>"
+                            f"• <strong>{tool_word}</strong> <code class='ltr-tech'>{tc.name}</code> "
+                            f"{arrow} {status_word}: <code>{status_txt}</code>"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
                         st.json({"arguments": tc.arguments, "output": tr.output, "error": tr.error})
 
         with tab_mem:
-            st.subheader("SQLite Persistent Agent Memory & CRM Records")
-            search_q = st.text_input("Search Memory / CRM by email or company", value="")
+            st.subheader(t("sec_memory_crm", lang))
+            search_q = st.text_input(t("search_memory_crm_label", lang), value="")
             if search_q.strip():
-                st.markdown("**Agent Memory Matches:**")
+                st.markdown(t("search_memory_matches", lang))
                 st.json(memory_store.search_leads(search_q.strip()))
-                st.markdown("**CRM Contact Matches:**")
+                st.markdown(t("search_crm_matches", lang))
                 st.json(crm_adapter.search_contact(email=search_q.strip(), company=search_q.strip()))
             else:
-                st.caption("Enter an email, name, or company above to inspect live SQLite Memory and CRM Data.")
+                st.caption(t("search_empty_caption", lang))
 
         with tab_cost:
-            st.subheader("Cost Tracker & Budget Cap (`$0.05 USD`)")
+            st.subheader(t("sec_cost_tracker", lang))
             cost_summary = cost_tracker.get_run_cost_summary(last_res.run_id)
             avg_real = cost_tracker.get_real_average_cost_per_task()
-            st.json({"current_run": cost_summary, "real_non_mock_average": avg_real})
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric(t("metric_actual_cost", lang), ltr_isolate(f"${cost_summary['known_spent_usd']}"))
+            m2.metric(t("metric_remaining_budget", lang), ltr_isolate(f"${cost_summary['remaining_usd']}"))
+            in_tok = cost_summary.get("total_prompt_tokens", 0) or 0
+            out_tok = cost_summary.get("total_completion_tokens", 0) or 0
+            m3.metric(t("metric_total_tokens", lang), ltr_isolate(f"{in_tok + out_tok} ({in_tok} / {out_tok})"))
+            avg_val = avg_real.get("avg_cost_per_task_usd")
+            m4.metric(
+                t("metric_real_avg_cost", lang),
+                ltr_isolate(f"${avg_val}") if avg_val is not None else t("not_available", lang),
+            )
+            with st.expander(t("cost_raw_details_label", lang), expanded=True):
+                st.json({"current_run": cost_summary, "real_non_mock_average": avg_real})
 
         with tab_audit:
-            st.subheader("Persistent SQLite Audit Logs")
+            st.subheader(t("sec_audit_logs", lang))
             run_events = audit_log.get_events_for_run(last_res.run_id)
+            st.caption(t("audit_events_count", lang, run_id=last_res.run_id, count=len(run_events)))
             st.json(run_events)
 
     st.divider()
-    st.caption(
-        "Render Free Notice: Render Free uses an ephemeral filesystem — SQLite data and in-memory rate-limit/session "
-        "counters reset on restart/redeploy. SQLite restart persistence is verified locally. "
-        "APP_ACCESS_CODE is a Capstone demo guard, not a production IAM/OAuth/RBAC system."
-    )
+    st.caption(t("footer_render_notice", lang))
 
 
 if __name__ == "__main__":
